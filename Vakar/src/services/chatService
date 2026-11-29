@@ -1,0 +1,82 @@
+import { demoContacts, demoMessages } from "../data/demoData";
+
+//Keep demo mode until the backend connected.
+const DEMO_MODE = import.meta.env.VITE_CHAT_MODE !== "api";
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || "";
+
+//request for future API calls. (template kinda)
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}/api/v1${path}`, {
+    credentials: "include",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Chat API error: ${response.status}`);
+  }
+
+  if (response.status === 204) {
+    return null;
+  }
+
+  return response.json();
+}
+
+// Loads all conversations.
+export async function getConversations() {
+  if (DEMO_MODE) {
+    return demoContacts;
+  }
+
+  // GET conversations from Api
+  return apiRequest("/conversations");
+}
+
+// Loads msg belonging to one conversation.
+export async function getMessages(conversationId) {
+  if (DEMO_MODE) {
+    return demoMessages[conversationId] || [];
+  }
+
+  // GET api conversations
+  return apiRequest(
+    `/conversations/${conversationId}/messages`
+  );
+}
+
+// Send a message.
+export async function sendMessage(conversationId, text) {
+  if (!text.trim()) {
+    throw new Error("Message cannot be empty.");
+  }
+
+  if (DEMO_MODE) {
+    return {
+      id: crypto.randomUUID(),
+      conversationId,
+      senderId: "current-user",
+      text: text.trim(),
+      time: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit"
+      })
+    };
+  }
+
+  // POST api message
+  return apiRequest(
+    `/conversations/${conversationId}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        content: text.trim(),
+        type: "text"
+      })
+    }
+  );
+}
