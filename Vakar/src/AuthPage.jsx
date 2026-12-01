@@ -1,11 +1,13 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState
 } from "react";
+import { apiRequest, clearToken, loginAccount, registerAccount, saveToken, getToken } from "./services/apiClient";
 
 const AuthContext = createContext(null);
-const DEMO_SESSION_KEY = "vakar-demo-session";
+const DEMO_SESSION_KEY = "vakar-auth-user";
 
 // makes authentication available.
 export function AuthProvider({ children }) {
@@ -18,7 +20,14 @@ export function AuthProvider({ children }) {
     }
   });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(getToken()));
+
+  useEffect(() => {
+    if (getToken()) apiRequest('/me').then(({ user: current }) => {
+      setUser(current);
+      sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(current));
+    }).catch(() => { clearToken(); sessionStorage.removeItem(DEMO_SESSION_KEY); }).finally(() => setLoading(false));
+  }, []);
 
   // Demo login. Replace this when Oauth connected.
   async function login({ email, password }) {
@@ -29,18 +38,9 @@ export function AuthProvider({ children }) {
     setLoading(true);
 
     try {
-      // TODO: Replace with API request.
-      // const response = await Oauth.login({ email, password });
-      // const loggedInUser = response.user;
-
-      const loggedInUser = {
-        id: crypto.randomUUID(),
-        firstName: email.split("@")[0],
-        lastName: "",
-        username: email.split("@")[0],
-        email,
-        avatar: ""
-      };
+      const response = await loginAccount({ email, password });
+      const loggedInUser = response.user;
+      saveToken(response.token);
 
       setUser(loggedInUser);
 
@@ -77,17 +77,9 @@ export function AuthProvider({ children }) {
     setLoading(true);
 
     try {
-      // TODO: Replace with API request.
-      // backend MUST hash the password and create account.
-
-      const newUser = {
-        id: crypto.randomUUID(),
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        username: username.trim(),
-        email: email.trim(),
-        avatar: ""
-      };
+      const response = await registerAccount({ firstName, lastName, username, email, password });
+      const newUser = response.user;
+      saveToken(response.token);
 
       setUser(newUser);
 
@@ -102,20 +94,16 @@ export function AuthProvider({ children }) {
     }
   }
 
-  function logout() {
+  async function logout() {
+    try { await apiRequest('/auth/logout', { method: 'POST' }); } catch { /* Expired sessions are cleared locally as well. */ }
+    clearToken();
     setUser(null);
     sessionStorage.removeItem(DEMO_SESSION_KEY);
-
-    // TODO: Replace with API request. (logout)
   }
 
-  function updateUser(updatedData) {
+  async function updateUser(updatedData) {
     if (!user) return;
-
-    const updatedUser = {
-      ...user,
-      ...updatedData
-    };
+    const { user: updatedUser } = await apiRequest('/me', { method: 'PATCH', body: JSON.stringify(updatedData) });
 
     setUser(updatedUser);
 
@@ -132,7 +120,8 @@ export function AuthProvider({ children }) {
     login,
     register,
     logout,
-    updateUser
+    updateUser,
+    setUser
   };
 
   return (

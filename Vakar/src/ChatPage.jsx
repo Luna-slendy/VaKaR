@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Search,
   Plus,
@@ -15,8 +15,18 @@ import { useAuth } from "./AuthPage";
 import {
   getConversations,
   getMessages,
-  sendMessage as sendChatMessage
+  sendMessage as sendChatMessage,
+  createConversation,
+  getUsers,
+  searchChat
 } from "./services/chatService";
+import { connectChatSocket } from "./services/socket";
+
+/** Formats an API timestamp for the compact chat sidebar and message view. @param {string|Date} value @returns {string} */
+function formatTime(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function ChatPage({
   language,
@@ -37,6 +47,26 @@ export default function ChatPage({
   const [mobileChat, setMobileChat] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState("");
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [users, setUsers] = useState([]);
+  const [selectedUsers, setSelectedUsers] = useState([]);
+  const [searchResults, setSearchResults] = useState(null);
+  const [socketStatus, setSocketStatus] = useState("connecting");
+  const socketRef = useRef(null);
+
+  // Connects with the signed-in token and refreshes the sidebar when server data changes.
+  useEffect(() => {
+    const socket = connectChatSocket({
+      onMessage: (message) => { if (String(message.conversationId) === String(activeId)) setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]); },
+      onConversation: () => getConversations().then(setContacts).catch((err) => setError(err.message)),
+      onStatus: setSocketStatus
+    });
+    socketRef.current = socket;
+    return () => socket.close();
+  }, [activeId]);
+
+  // Joins only the selected chat room; server membership checks guard the room.
+  useEffect(() => { if (activeId) socketRef.current?.join(activeId); }, [activeId]);
 
   // Load the conversations list.
   useEffect(() => {
@@ -97,6 +127,14 @@ export default function ChatPage({
     };
   }, [activeId]);
 
+  // Searches the server's scoped message index and user directory with a small debounce.
+  useEffect(() => {
+    if (search.trim().length < 2) { setSearchResults(null); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => searchChat(search).then((result) => { if (!cancelled) setSearchResults(result); }).catch((err) => { if (!cancelled) setError(err.message); }), 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [search]);
+
   const activeContact = contacts.find(
     (contact) => contact.id === activeId
   );
@@ -105,6 +143,19 @@ export default function ChatPage({
     const content = `${contact.name} ${contact.username} ${contact.last}`;
     return content.toLowerCase().includes(search.toLowerCase());
   });
+
+  async function openNewConversation(personal = false) {
+    try {
+      const { id } = await createConversation({ personal, userIds: selectedUsers });
+      await getConversations().then(setContacts);
+      setActiveId(id); setMobileChat(true); setNewChatOpen(false); setSelectedUsers([]);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function showNewConversation() {
+    setNewChatOpen(true);
+    try { setUsers(await getUsers()); } catch (err) { setError(err.message); }
+  }
 
   async function handleSendMessage(event) {
     event.preventDefault();
@@ -119,10 +170,7 @@ export default function ChatPage({
     try {
       const sentMessage = await sendChatMessage(activeId, text);
 
-      setMessages((current) => [
-        ...current,
-        sentMessage
-      ]);
+      setMessages((current) => current.some((message) => message.id === sentMessage.id) ? current : [...current, sentMessage]);
 
       // Updates the preview in the conversation list.
       setContacts((current) =>
@@ -148,18 +196,19 @@ export default function ChatPage({
     setProfileOpen(false);
   }
 
-  function handleProfileUpdate(event) {
+  async function handleProfileUpdate(event) {
     event.preventDefault();
 
     const formData = new FormData(event.currentTarget);
 
-    updateUser({
-      firstName: String(formData.get("firstName") || "").trim(),
-      lastName: String(formData.get("lastName") || "").trim(),
-      username: String(formData.get("username") || "").trim()
-    });
-
-    setProfileOpen(false);
+    try {
+      await updateUser({
+        firstName: String(formData.get("firstName") || "").trim(),
+        lastName: String(formData.get("lastName") || "").trim(),
+        username: String(formData.get("username") || "").trim()
+      });
+      setProfileOpen(false);
+    } catch (err) { setError(err.message); }
   }
 
   return (
@@ -190,7 +239,7 @@ export default function ChatPage({
 
         <button
           className="new-chat-button"
-          onClick={() => setError(t("newChatError"))}
+          onClick={showNewConversation}
         >
           <Plus size={18} />
           {t("newChat")}
@@ -222,7 +271,16 @@ export default function ChatPage({
         </label>
 
         <div className="contact-list">
-          {filteredContacts.map((contact) => (
+          {searchResults && searchResults.users.map((person) => (
+            <button key={`user-${person.id}`} className="contact" onClick={async () => { try { const { id } = await createConversation({ userIds: [person.id] }); await getConversations().then(setContacts); setActiveId(id); setSearch(''); setSearchResults(null); } catch (err) { setError(err.message); } }}>
+              <span className="contact-copy"><strong>{person.firstName} {person.lastName}</strong><span>@{person.username} · Start conversation</span></span>
+            </button>
+          ))}
+          {searchResults ? searchResults.messages.map((result) => (
+            <button key={`result-${result.id}`} className="contact" onClick={() => { const found = contacts.find((item) => item.id === result.conversationId); if (found) selectConversation(found); else setError('Conversation is not in your list.'); }}>
+              <span className="contact-copy"><strong>{result.senderName} · {result.conversationName}</strong><span>{result.text}</span></span>
+            </button>
+          )) : filteredContacts.map((contact) => (
             <button
               key={contact.id}
               className={`contact ${
@@ -240,7 +298,7 @@ export default function ChatPage({
               <span className="contact-copy">
                 <span className="contact-top">
                   <strong>{contact.name}</strong>
-                  <time>{contact.time}</time>
+                  <time>{formatTime(contact.time)}</time>
                 </span>
 
                 <span className="contact-bottom">
@@ -254,7 +312,7 @@ export default function ChatPage({
             </button>
           ))}
 
-          {filteredContacts.length === 0 && (
+          {((searchResults && !searchResults.users.length && !searchResults.messages.length) || (!searchResults && filteredContacts.length === 0)) && (
             <p className="empty-search">
               {t("noConversations")}
             </p>
@@ -366,6 +424,14 @@ export default function ChatPage({
         </div>
       </aside>
 
+      {newChatOpen && <div className="modal-backdrop" role="presentation"><section className="profile-modal" role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
+        <div className="modal-heading"><div><span className="eyebrow">VAKAR</span><h2 id="new-chat-title">New conversation</h2></div><button className="icon-button" onClick={() => setNewChatOpen(false)} aria-label="Close">×</button></div>
+        <button className="new-chat-button" onClick={() => openNewConversation(true)}>Create personal notes chat</button>
+        <p>Select people to start a group conversation</p>
+        <div className="contact-list">{users.map((person) => <label key={person.id} className="contact"><input type="checkbox" checked={selectedUsers.includes(person.id)} onChange={(event) => setSelectedUsers((current) => event.target.checked ? [...current, person.id] : current.filter((id) => id !== person.id))} /><span className="contact-copy"><strong>{person.firstName} {person.lastName}</strong><span>@{person.username}</span></span></label>)}</div>
+        <button className="save-button" disabled={!selectedUsers.length} onClick={() => openNewConversation(false)}>Start conversation</button>
+      </section></div>}
+
       {/* Active conversation */}
       <section
         className={`chat-panel ${
@@ -409,7 +475,7 @@ export default function ChatPage({
                 <button
                   className="icon-button"
                   aria-label={t("searchChat")}
-                  onClick={() => setError(t("chatSearchError"))}
+                  onClick={() => document.querySelector('.search-box input')?.focus()}
                 >
                   <Search />
                 </button>
@@ -468,7 +534,7 @@ export default function ChatPage({
                             isMine ? "meta-me" : ""
                           }`}
                         >
-                          <time>{message.time}</time>
+                          <time>{formatTime(message.time)}</time>
                         </div>
                       </div>
                     </div>
@@ -508,7 +574,7 @@ export default function ChatPage({
               {t("pressEnter")} <kbd>Enter</kbd> {t("toSend")}
               <span>•</span>
               <span className="connection-indicator" />
-              {t("demoMode")}
+              {socketStatus === "online" ? t("connected") : socketStatus === "error" ? "Offline" : "Connecting…"}
             </div>
           </>
         ) : (
