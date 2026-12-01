@@ -5,6 +5,11 @@ import {
   MoreHorizontal,
   Send,
   Smile,
+  ImagePlus,
+  Pencil,
+  Trash2,
+  Check,
+  X,
   ArrowLeft,
   LogOut,
   Palette
@@ -18,9 +23,17 @@ import {
   sendMessage as sendChatMessage,
   createConversation,
   getUsers,
-  searchChat
+  searchChat,
+  sendImage,
+  editMessage as editChatMessage,
+  deleteMessage as deleteChatMessage,
+  deleteConversation as deleteChatConversation
 } from "./services/chatService";
 import { connectChatSocket } from "./services/socket";
+import { fetchMessageImage } from "./services/apiClient";
+
+/** Main conversation screen with server-backed chats, search, emoji selection, and photo sharing. */
+const EMOJI_CHOICES = ["😀", "😃", "😄", "😁", "😆", "😂", "🥹", "😊", "😍", "🥰", "😎", "🤔", "😴", "😭", "😡", "🤗", "👋", "👍", "🙏", "🎉", "❤️", "💛", "💚", "💙", "✨", "⭐", "🔥", "✅", "👀", "☕", "🌸", "🐱"];
 
 /** Formats an API timestamp for the compact chat sidebar and message view. @param {string|Date} value @returns {string} */
 function formatTime(value) {
@@ -52,13 +65,39 @@ export default function ChatPage({
   const [selectedUsers, setSelectedUsers] = useState([]);
   const [searchResults, setSearchResults] = useState(null);
   const [socketStatus, setSocketStatus] = useState("connecting");
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearch, setChatSearch] = useState("");
+  const [chatSearchResults, setChatSearchResults] = useState([]);
+  const [chatSearchLoading, setChatSearchLoading] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState(null);
+  const [deleteChatOpen, setDeleteChatOpen] = useState(false);
+  const [imageUrls, setImageUrls] = useState({});
   const socketRef = useRef(null);
+  const imageInputRef = useRef(null);
+  const imageUrlsRef = useRef(new Map());
 
   // Connects with the signed-in token and refreshes the sidebar when server data changes.
   useEffect(() => {
     const socket = connectChatSocket({
       onMessage: (message) => { if (String(message.conversationId) === String(activeId)) setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]); },
+      onMessageUpdated: (message) => { if (String(message.conversationId) === String(activeId)) setMessages((current) => current.map((item) => item.id === message.id ? { ...item, ...message } : item)); },
+      onMessageDeleted: (message) => {
+        if (String(message.conversationId) !== String(activeId)) return;
+        const url = imageUrlsRef.current.get(message.id);
+        if (url) URL.revokeObjectURL(url);
+        imageUrlsRef.current.delete(message.id);
+        setImageUrls((current) => { const next = { ...current }; delete next[message.id]; return next; });
+        setMessages((current) => current.filter((item) => item.id !== message.id));
+      },
       onConversation: () => getConversations().then(setContacts).catch((err) => setError(err.message)),
+      onConversationDeleted: ({ conversationId }) => getConversations().then((items) => {
+        setContacts(items);
+        if (String(activeId) === String(conversationId)) { setMessages([]); setActiveId(items[0]?.id || null); }
+      }).catch((err) => setError(err.message)),
       onStatus: setSocketStatus
     });
     socketRef.current = socket;
@@ -67,6 +106,41 @@ export default function ChatPage({
 
   // Joins only the selected chat room; server membership checks guard the room.
   useEffect(() => { if (activeId) socketRef.current?.join(activeId); }, [activeId]);
+
+  // Revokes browser object URLs when switching chats and when the page unmounts.
+  useEffect(() => {
+    imageUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    imageUrlsRef.current.clear();
+    setImageUrls({});
+    return () => {};
+  }, [activeId]);
+
+  // Loads protected photo bytes only for image messages currently displayed in this chat.
+  useEffect(() => {
+    let cancelled = false;
+    messages.filter((message) => message.hasImage && String(message.conversationId) === String(activeId) && !imageUrlsRef.current.has(message.id)).forEach(async (message) => {
+      try {
+        const blob = await fetchMessageImage(message.id);
+        if (cancelled) return;
+        const url = URL.createObjectURL(blob);
+        imageUrlsRef.current.set(message.id, url);
+        setImageUrls((current) => ({ ...current, [message.id]: url }));
+      } catch (err) { if (!cancelled) setError(err.message); }
+    });
+    return () => { cancelled = true; };
+  }, [messages, activeId]);
+
+  // Searches only the active conversation using the server's participant-scoped message search.
+  useEffect(() => {
+    if (!chatSearchOpen || chatSearch.trim().length < 2 || !activeId) { setChatSearchResults([]); setChatSearchLoading(false); return; }
+    let cancelled = false;
+    setChatSearchLoading(true);
+    const timer = setTimeout(() => searchChat(chatSearch, activeId).then((result) => { if (!cancelled) setChatSearchResults(result.messages); }).catch((err) => { if (!cancelled) setError(err.message); }).finally(() => { if (!cancelled) setChatSearchLoading(false); }), 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [chatSearch, chatSearchOpen, activeId]);
+
+  // Releases object URLs when the chat view is removed.
+  useEffect(() => () => imageUrlsRef.current.forEach((url) => URL.revokeObjectURL(url)), []);
 
   // Load the conversations list.
   useEffect(() => {
@@ -146,9 +220,85 @@ export default function ChatPage({
 
   async function openNewConversation(personal = false) {
     try {
-      const { id } = await createConversation({ personal, userIds: selectedUsers });
+      const { id } = await createConversation({ personal, userIds: personal ? [] : selectedUsers });
       await getConversations().then(setContacts);
       setActiveId(id); setMobileChat(true); setNewChatOpen(false); setSelectedUsers([]);
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Inserts a chosen emoji at the end of the current draft. @param {string} emoji @returns {void} */
+  function addEmoji(emoji) { setDraft((current) => `${current}${emoji}`); setEmojiOpen(false); }
+
+  /** Uploads the selected photo as a participant-authorized database-backed message. @param {Event} event @returns {Promise<void>} */
+  async function handlePhotoSelected(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !activeId) return;
+    if (file.size > 5 * 1024 * 1024) { setError("Images must be 5 MB or smaller."); return; }
+    try {
+      const caption = draft.trim();
+      const sent = await sendImage(activeId, file, caption);
+      if (caption) setDraft("");
+      setMessages((current) => current.some((message) => message.id === sent.id) ? current : [...current, sent]);
+      setContacts((current) => current.map((contact) => contact.id === activeId ? { ...contact, last: sent.text || "Photo", time: sent.time } : contact));
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Begins editing one of the signed-in user's messages. @param {object} message @returns {void} */
+  function beginEditMessage(message) { setEditingMessageId(message.id); setEditDraft(message.text || ""); setConfirmDeleteMessageId(null); }
+
+  /** Saves a message edit and refreshes the conversation preview. @param {Event} event @param {string} messageId @returns {Promise<void>} */
+  async function saveMessageEdit(event, messageId) {
+    event.preventDefault();
+    try {
+      const updated = await editChatMessage(messageId, editDraft);
+      setMessages((current) => current.map((message) => message.id === messageId ? { ...message, ...updated } : message));
+      setEditingMessageId(null); setEditDraft("");
+      setContacts(await getConversations());
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Deletes an owned message after the user confirms the inline prompt. @param {string} messageId @returns {Promise<void>} */
+  async function confirmMessageDelete(messageId) {
+    try {
+      await deleteChatMessage(messageId);
+      const url = imageUrlsRef.current.get(messageId);
+      if (url) URL.revokeObjectURL(url);
+      imageUrlsRef.current.delete(messageId);
+      setImageUrls((current) => { const next = { ...current }; delete next[messageId]; return next; });
+      setMessages((current) => current.filter((message) => message.id !== messageId));
+      setConfirmDeleteMessageId(null);
+      setContacts(await getConversations());
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Permanently deletes the active conversation for every participant after confirmation. @returns {Promise<void>} */
+  async function confirmConversationDelete() {
+    if (!activeId) return;
+    try {
+      await deleteChatConversation(activeId);
+      const remaining = await getConversations();
+      setContacts(remaining); setDeleteChatOpen(false); setMessages([]); setActiveId(remaining[0]?.id || null); setMobileChat(false);
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Loads a short history window around a search hit and scrolls the hit into view. @param {object} hit @returns {Promise<void>} */
+  async function openSearchHit(hit) {
+    try {
+      const context = await getMessages(activeId, { around: hit.id });
+      setMessages(context);
+      setHighlightedMessageId(hit.id);
+      setChatSearchOpen(false);
+      setTimeout(() => document.getElementById(`message-${hit.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+    } catch (err) { setError(err.message); }
+  }
+
+  /** Opens an existing direct conversation or a newly created one for a selected user. @param {object} person @returns {Promise<void>} */
+  async function startDirectConversation(person) {
+    try {
+      const { id } = await createConversation({ userIds: [person.id] });
+      await getConversations().then(setContacts);
+      setActiveId(id); setMobileChat(true); setSearch(""); setSearchResults(null);
     } catch (err) { setError(err.message); }
   }
 
@@ -272,7 +422,7 @@ export default function ChatPage({
 
         <div className="contact-list">
           {searchResults && searchResults.users.map((person) => (
-            <button key={`user-${person.id}`} className="contact" onClick={async () => { try { const { id } = await createConversation({ userIds: [person.id] }); await getConversations().then(setContacts); setActiveId(id); setSearch(''); setSearchResults(null); } catch (err) { setError(err.message); } }}>
+            <button key={`user-${person.id}`} className="contact" onClick={() => startDirectConversation(person)}>
               <span className="contact-copy"><strong>{person.firstName} {person.lastName}</strong><span>@{person.username} · Start conversation</span></span>
             </button>
           ))}
@@ -428,7 +578,7 @@ export default function ChatPage({
         <div className="modal-heading"><div><span className="eyebrow">VAKAR</span><h2 id="new-chat-title">New conversation</h2></div><button className="icon-button" onClick={() => setNewChatOpen(false)} aria-label="Close">×</button></div>
         <button className="new-chat-button" onClick={() => openNewConversation(true)}>Create personal notes chat</button>
         <p>Select people to start a group conversation</p>
-        <div className="contact-list">{users.map((person) => <label key={person.id} className="contact"><input type="checkbox" checked={selectedUsers.includes(person.id)} onChange={(event) => setSelectedUsers((current) => event.target.checked ? [...current, person.id] : current.filter((id) => id !== person.id))} /><span className="contact-copy"><strong>{person.firstName} {person.lastName}</strong><span>@{person.username}</span></span></label>)}</div>
+        <div className="contact-list">{users.map((person) => <label key={person.id} className="contact"><input type="checkbox" checked={selectedUsers.includes(person.id)} onChange={(event) => setSelectedUsers((current) => event.target.checked ? [...current, person.id] : current.filter((id) => id !== person.id))} /><Avatar name={`${person.firstName} ${person.lastName}`} /><span className="contact-copy"><strong>{person.firstName} {person.lastName}</strong><span>@{person.username}</span></span></label>)}</div>
         <button className="save-button" disabled={!selectedUsers.length} onClick={() => openNewConversation(false)}>Start conversation</button>
       </section></div>}
 
@@ -475,20 +625,27 @@ export default function ChatPage({
                 <button
                   className="icon-button"
                   aria-label={t("searchChat")}
-                  onClick={() => document.querySelector('.search-box input')?.focus()}
+                  aria-expanded={chatSearchOpen}
+                  onClick={() => setChatSearchOpen((open) => !open)}
                 >
                   <Search />
                 </button>
-
-                <button
-                  className="icon-button"
-                  aria-label={t("chatOptions")}
-                  onClick={() => setError(t("optionsPlaceholder"))}
-                >
-                  <MoreHorizontal />
+                <button className="icon-button danger-icon" aria-label="Delete conversation for everyone" onClick={() => setDeleteChatOpen(true)}>
+                  <Trash2 />
                 </button>
               </div>
             </header>
+
+            {deleteChatOpen && <div className="modal-backdrop" role="presentation"><section className="profile-modal delete-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-conversation-title">
+              <div className="modal-heading"><div><span className="eyebrow">VAKAR</span><h2 id="delete-conversation-title">Delete conversation?</h2></div><button className="icon-button" onClick={() => setDeleteChatOpen(false)} aria-label="Close">×</button></div>
+              <p>This permanently deletes the conversation and all its messages for everyone, including any shared photos.</p>
+              <div className="modal-actions"><button className="cancel-button" onClick={() => setDeleteChatOpen(false)}>Cancel</button><button className="delete-confirm-button" onClick={confirmConversationDelete}>Delete for everyone</button></div>
+            </section></div>}
+
+            {chatSearchOpen && <div className="message-search-panel">
+              <label className="search-box"><Search size={16} /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} placeholder="Search messages in this conversation" /><button type="button" aria-label="Close search" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }}>×</button></label>
+              <div className="message-search-results">{chatSearchResults.map((hit) => <button key={hit.id} className="message-search-result" onClick={() => openSearchHit(hit)}><strong>{hit.senderName} · {formatTime(hit.time)}</strong><span>{hit.text || "Photo"}</span></button>)}{chatSearchLoading && <p className="empty-search">Searching…</p>}{chatSearch.trim().length >= 2 && !chatSearchLoading && !chatSearchResults.length && <p className="empty-search">No matching messages.</p>}</div>
+            </div>}
 
             <div className="conversation">
               <div className="date-divider">
@@ -507,10 +664,9 @@ export default function ChatPage({
 
                   return (
                     <div
+                      id={`message-${message.id}`}
                       key={message.id}
-                      className={`message-row ${
-                        isMine ? "message-row-me" : ""
-                      }`}
+                      className={`message-row ${isMine ? "message-row-me" : ""} ${highlightedMessageId === message.id ? "message-highlight" : ""}`}
                     >
                       {!isMine && (
                         <Avatar
@@ -526,7 +682,9 @@ export default function ChatPage({
                             isMine ? "bubble-me" : "bubble-them"
                           }`}
                         >
-                          {message.text}
+                          {message.hasImage && imageUrls[message.id] && <img className="message-image" src={imageUrls[message.id]} alt="Photo shared in the conversation" />}
+                          {message.hasImage && !imageUrls[message.id] && <span className="image-loading">Loading photo…</span>}
+                          {editingMessageId === message.id ? <form className="message-edit-form" onSubmit={(event) => saveMessageEdit(event, message.id)}><input autoFocus maxLength={4000} value={editDraft} onChange={(event) => setEditDraft(event.target.value)} aria-label="Edit message" /><button type="submit" aria-label="Save edit"><Check size={15} /></button><button type="button" aria-label="Cancel edit" onClick={() => setEditingMessageId(null)}><X size={15} /></button></form> : message.text && <span>{message.text}</span>}
                         </div>
 
                         <div
@@ -535,7 +693,10 @@ export default function ChatPage({
                           }`}
                         >
                           <time>{formatTime(message.time)}</time>
+                          {message.editedAt && <span>Edited</span>}
                         </div>
+                        {isMine && <div className="message-actions"><button type="button" aria-label="Edit message" title="Edit message" onClick={() => beginEditMessage(message)}><Pencil size={14} /></button><button type="button" aria-label="Delete message" title="Delete message" onClick={() => { setEditingMessageId(null); setConfirmDeleteMessageId(message.id); }}><Trash2 size={14} /></button></div>}
+                        {confirmDeleteMessageId === message.id && <div className="message-delete-confirm"><span>Delete this message?</span><button type="button" onClick={() => confirmMessageDelete(message.id)}>Delete</button><button type="button" onClick={() => setConfirmDeleteMessageId(null)}>Cancel</button></div>}
                       </div>
                     </div>
                   );
@@ -544,6 +705,8 @@ export default function ChatPage({
             </div>
 
             <form className="composer" onSubmit={handleSendMessage}>
+              <input ref={imageInputRef} className="visually-hidden" type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={handlePhotoSelected} />
+              <button type="button" className="tool-button" aria-label="Attach photo" onClick={() => imageInputRef.current?.click()}><ImagePlus size={19} /></button>
               <input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
@@ -555,7 +718,8 @@ export default function ChatPage({
                 type="button"
                 className="tool-button emoji-button"
                 aria-label={t("emoji")}
-                onClick={() => setDraft((value) => `${value} ✨`)}
+                aria-expanded={emojiOpen}
+                onClick={() => setEmojiOpen((open) => !open)}
               >
                 <Smile size={19} />
               </button>
@@ -569,6 +733,8 @@ export default function ChatPage({
                 <Send size={17} />
               </button>
             </form>
+
+            {emojiOpen && <div className="emoji-picker" role="group" aria-label="Choose an emoji">{EMOJI_CHOICES.map((emoji) => <button key={emoji} type="button" aria-label={`Insert ${emoji}`} onClick={() => addEmoji(emoji)}>{emoji}</button>)}</div>}
 
             <div className="composer-hint">
               {t("pressEnter")} <kbd>Enter</kbd> {t("toSend")}

@@ -24,10 +24,25 @@ CREATE TABLE IF NOT EXISTS messages (
   id BIGSERIAL PRIMARY KEY,
   conversation_id BIGINT NOT NULL,
   sender_id BIGINT NOT NULL,
-  content TEXT NOT NULL CHECK (length(trim(content)) > 0),
+  content TEXT NOT NULL DEFAULT '',
+  image_data BYTEA,
+  image_mime_type TEXT,
+  edited_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  FOREIGN KEY (conversation_id, sender_id) REFERENCES conversation_participants(conversation_id, user_id) ON DELETE CASCADE
+  FOREIGN KEY (conversation_id, sender_id) REFERENCES conversation_participants(conversation_id, user_id) ON DELETE CASCADE,
+  CONSTRAINT messages_content_or_image_check CHECK (length(trim(content)) > 0 OR image_data IS NOT NULL)
 );
+-- Adds image fields to databases created with the earlier text-only schema.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_data BYTEA;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_mime_type TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+ALTER TABLE messages ALTER COLUMN content SET DEFAULT '';
+ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_content_check;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'messages_content_or_image_check') THEN
+    ALTER TABLE messages ADD CONSTRAINT messages_content_or_image_check CHECK (length(trim(content)) > 0 OR image_data IS NOT NULL);
+  END IF;
+END $$;
 -- Indexes keep membership lookups, recent history and full-text search efficient.
 CREATE INDEX IF NOT EXISTS idx_participants_user ON conversation_participants(user_id, conversation_id);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_time ON messages(conversation_id, created_at DESC, id DESC);

@@ -31,7 +31,7 @@ The schema is initialized automatically by the API. Compose persists database co
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `PORT` | Express API port | `3001` |
-| `DATABASE_URL` | PostgreSQL connection string | `postgres://vakar:vakar@localhost:5432/vakar` |
+| `DATABASE_URL` | PostgreSQL connection string | `postgres://vakar:vakar@localhost:5433/vakar` |
 | `JWT_SECRET` | JWT signing key (required) | none |
 | `CLIENT_ORIGIN` | Allowed frontend origin when serving the frontend separately | unset |
 | `VITE_API_URL` | Browser API origin; blank uses the Vite proxy | blank |
@@ -54,11 +54,16 @@ All routes are prefixed with `/api`. Protected routes require `Authorization: Be
 | `GET` | `/users` | List accounts available to invite | Yes |
 | `GET` | `/conversations` | List caller's conversations and latest previews | Yes |
 | `POST` | `/conversations` | Create personal or selected-user conversation | Yes |
+| `DELETE` | `/conversations/:id` | Permanently delete a conversation and its content for all participants | Yes |
 | `GET` | `/conversations/:id/messages?limit=50&before=...` | Load recent/paginated history | Yes |
 | `POST` | `/conversations/:id/messages` | Save and broadcast a message | Yes |
+| `PATCH` | `/messages/:id` | Edit a message authored by the caller | Yes |
+| `DELETE` | `/messages/:id` | Delete a message authored by the caller | Yes |
+| `POST` | `/conversations/:id/images` | Save a validated photo message in PostgreSQL (up to 5 MB) | Yes |
+| `GET` | `/messages/:id/image` | Load a photo if the caller is a conversation participant | Yes |
 | `GET` | `/search?q=...` | Search users and participant-visible messages | Yes |
 
-Socket.IO events: client emits `conversation:join` with a conversation id; server emits `message:new` to authorized active chat rooms and `conversation:updated` to participants when chats or latest messages change.
+Socket.IO events: client emits `conversation:join` with a conversation id; server emits `message:new`, `message:updated`, and `message:deleted` to authorized active chat rooms, plus `conversation:updated` when previews change and `conversation:deleted` to all participants when a chat is removed. Photo bytes are stored in PostgreSQL; message history returns photo metadata and the client fetches the image through a participant-authorized endpoint.
 
 ## User flows
 

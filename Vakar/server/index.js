@@ -25,7 +25,12 @@ app.use(express.json({ limit: '32kb' }));
 app.set('io', io);
 app.use('/api', apiRouter);
 /** Converts unexpected route failures into a stable JSON error response. @param {Error} err @param {object} req @param {object} res @param {Function} next @returns {void} */
-app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: 'An unexpected server error occurred.' }); });
+app.use((err, req, res, next) => {
+  console.error(err);
+  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Images must be 5 MB or smaller.' });
+  if (err.name === 'MulterError') return res.status(400).json({ error: 'The image upload could not be processed.' });
+  return res.status(500).json({ error: 'An unexpected server error occurred.' });
+});
 /** Validates the socket handshake token before allowing a live connection. @param {object} socket @param {Function} next @returns {void} */
 io.use((socket, next) => {
   try { socket.userId = jwt.verify(socket.handshake.auth?.token || '', process.env.JWT_SECRET).sub; next(); }

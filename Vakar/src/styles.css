@@ -716,6 +716,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 
 .message-row { display: flex; align-items: flex-end; gap: 9px; }
 .message-row-me { justify-content: flex-end; }
+.message-highlight .message-bubble { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .message-content {
   max-width: min(78%, 420px);
@@ -733,7 +734,13 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-size: 12px;
   line-height: 1.65;
   overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
+
+.message-image { display: block; max-width: min(100%, 360px); max-height: 360px; border-radius: 10px; object-fit: contain; }
+.image-loading { color: var(--text-secondary); font-size: 11px; }
 
 .bubble-them {
   border: 1px solid var(--border);
@@ -758,9 +765,26 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .meta-me { color: var(--accent); }
+.message-content { position: relative; }
+.message-actions { display: flex; justify-content: flex-end; gap: 4px; opacity: 0; transition: opacity .15s; }
+.message-row:hover .message-actions, .message-row:focus-within .message-actions { opacity: 1; }
+.message-actions button, .message-delete-confirm button { padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 10px; }
+.message-actions button:hover { background: var(--surface-hover); color: var(--accent); }
+.message-actions .danger-icon:hover, .danger-icon:hover { color: #e45b69; }
+.message-edit-form { display: flex; align-items: center; gap: 4px; width: min(100%, 360px); }
+.message-edit-form input { min-width: 0; flex: 1; padding: 8px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.message-edit-form button { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 7px; background: var(--surface-hover); color: var(--text); }
+.message-edit-form button[type="submit"] { background: var(--accent); color: white; }
+.message-delete-confirm { display: flex; align-items: center; gap: 3px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); font-size: 10px; }
+.message-delete-confirm button:first-of-type, .delete-confirm-button { color: #fff; background: #d72638; }
+.delete-confirm-button { padding: 10px 15px; border: 0; border-radius: 9px; font-size: 11px; font-weight: 700; }
+.message-delete-confirm button:hover, .delete-confirm-button:hover { filter: brightness(1.08); }
+.delete-confirm-modal > p { color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.danger-icon:hover { background: #d7263818; }
 
 /* Composer */
 .composer {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -833,6 +857,17 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   border-radius: 50%;
   background: var(--accent);
 }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.emoji-picker { position: absolute; z-index: 15; right: 68px; bottom: 105px; width: 270px; display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; padding: 9px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 35px var(--shadow); }
+.emoji-picker button { width: 29px; height: 29px; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; font-size: 19px; }
+.emoji-picker button:hover { background: var(--surface-hover); }
+.message-search-panel { position: absolute; z-index: 12; top: 76px; right: 22px; width: min(390px, calc(100% - 32px)); padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 35px var(--shadow); }
+.message-search-results { max-height: 300px; overflow-y: auto; }
+.message-search-result { width: 100%; display: flex; flex-direction: column; gap: 5px; padding: 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); text-align: left; }
+.message-search-result:hover { background: var(--surface-hover); }
+.message-search-result strong { color: var(--text-secondary); font-size: 10px; }
+.message-search-result span { font-size: 12px; }
 
 /* Profile modal */
 .modal-backdrop {
@@ -977,6 +1012,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .save-button { border: 1px solid var(--accent); }
+.profile-modal .contact input[type="checkbox"] { accent-color: var(--accent); flex: 0 0 auto; }
 
 /* Toast */
 .toast {
@@ -1057,6 +1093,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   .tool-button { width: 30px; height: 32px; }
   .composer > input { font-size: 11px; }
   .composer-hint { padding-bottom: 10px; }
+  .message-actions { opacity: 1; }
   .field-pair { grid-template-columns: 1fr; }
   .profile-modal { padding: 21px; }
   .avatar-editor { gap: 12px; padding: 12px; }

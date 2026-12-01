@@ -326,7 +326,7 @@ export default function AuthPage({
         </button>
 
         <p className="auth-demo-note">
-          Demo mode — authentication is not connected to the server yet.
+          Your account is protected with secure password hashing.
         </p>
       </section>
     </main>
