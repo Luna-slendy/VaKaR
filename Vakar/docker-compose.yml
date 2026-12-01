@@ -1,0 +1,18 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vakar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vakar}
+      POSTGRES_DB: ${POSTGRES_DB:-vakar}
+    ports:
+      - "5433:5432"
+    volumes:
+      - vakar-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vakar} -d ${POSTGRES_DB:-vakar}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  vakar-postgres:

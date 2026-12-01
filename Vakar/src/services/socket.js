@@ -1,32 +1,17 @@
-/**
- * WebSocket sagatave. Jāizsauc tikai pēc OAuth autentifikācijas ieviešanas.
- * Publicētajā vidē adresei jāizmanto wss://. WebAPI jānodrošina savienojuma autentifikācija.
- */
-export function connectChatSocket({ onMessage, onStatus } = {}) {
-  const url = import.meta.env.VITE_WS_URL;
-  if (!url) {
-    onStatus?.("offline");
-    return { send: () => {}, close: () => {} };
-  }
+/** Creates an authenticated Socket.IO connection and reports live message and conversation events. @param {object} handlers @returns {object} */
+import { io } from 'socket.io-client';
+import { getToken } from './apiClient';
 
-  const socket = new WebSocket(url);
-  socket.addEventListener("open", () => onStatus?.("online"));
-  socket.addEventListener("close", () => onStatus?.("offline"));
-  socket.addEventListener("error", () => onStatus?.("error"));
-  socket.addEventListener("message", (event) => {
-    try {
-      onMessage?.(JSON.parse(event.data));
-    } catch {
-      onMessage?.({ type: "raw", payload: event.data });
-    }
-  });
-
-  return {
-    send(payload) {
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
-    },
-    close() {
-      socket.close();
-    },
-  };
+export function connectChatSocket({ onMessage, onMessageUpdated, onMessageDeleted, onConversation, onConversationDeleted, onStatus } = {}) {
+  const url = import.meta.env.VITE_SOCKET_URL || undefined;
+  const socket = io(url, { auth: { token: getToken() } });
+  socket.on('connect', () => onStatus?.('online'));
+  socket.on('disconnect', () => onStatus?.('offline'));
+  socket.on('connect_error', () => onStatus?.('error'));
+  socket.on('message:new', onMessage || (() => {}));
+  socket.on('message:updated', onMessageUpdated || (() => {}));
+  socket.on('message:deleted', onMessageDeleted || (() => {}));
+  socket.on('conversation:updated', onConversation || (() => {}));
+  socket.on('conversation:deleted', onConversationDeleted || (() => {}));
+  return { join: (id) => socket.emit('conversation:join', id), close: () => socket.disconnect() };
 }

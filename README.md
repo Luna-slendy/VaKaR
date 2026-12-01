@@ -2,6 +2,12 @@
 
 Tīmekļa lietotne saziņai.
 
+## Chat backend and local development
+
+The React/Vite app now connects to an Express API backed by PostgreSQL, with JWT authentication and Socket.IO live message updates. Backend routes and the automatic database schema initializer are in `Vakar/server/`; setup, environment variables, API endpoints, schema relationships, and run instructions are documented in [Vakar/README.md](Vakar/README.md).
+
+From the repository root, run `cd .\Vakar`, copy `.env.example` to `.env`, set a private `JWT_SECRET`, then use `npm install` and `npm run dev` with Docker Desktop running. The dev command starts PostgreSQL, the API, and Vite.
+
 ## Otrā sprinta darbu sadalījums
 
 - Reģistrācijas un pieteikšanās lapu dizains - Nikita.
